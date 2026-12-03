@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,21 +8,28 @@ import {
   ActivityIndicator,
   Alert,
   SafeAreaView,
-  useColorScheme,
   ScrollView,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { User as UserIcon, AtSign, FileText, CheckSquare, Square, ArrowRight } from 'lucide-react-native';
+import {
+  User as UserIcon,
+  AtSign,
+  FileText,
+  CheckSquare,
+  Square,
+  ArrowRight,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react-native';
 import { useAuthStore } from '@/store/auth.store';
 import { authApi } from '@/api/auth.api';
 
 export default function OnboardingScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
+  const isDark = false;
   const { user, updateUser } = useAuthStore();
 
   const [name, setName] = useState(user?.name || '');
@@ -30,6 +37,43 @@ export default function OnboardingScreen() {
   const [bio, setBio] = useState(user?.bio || '');
   const [acceptedTerms, setAcceptedTerms] = useState(user?.termsAccepted || false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCheckingUsername, setIsCheckingUsername] = useState(false);
+  const [checkedUsername, setCheckedUsername] = useState('');
+  const [isUsernameAvailable, setIsUsernameAvailable] = useState<boolean | null>(null);
+
+  const cleanUsername = username.trim().toLowerCase().replace(/^@/, '');
+  const isTooShort = cleanUsername.length < 3;
+  const isCurrentUser = Boolean(user?.username && cleanUsername === user.username.toLowerCase());
+  const effectiveAvailable = isTooShort
+    ? null
+    : isCurrentUser
+    ? true
+    : checkedUsername === cleanUsername
+    ? isUsernameAvailable
+    : null;
+
+  // Debounced real-time username availability check
+  useEffect(() => {
+    if (isTooShort || isCurrentUser) {
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      setIsCheckingUsername(true);
+      try {
+        const available = await authApi.checkUsername(cleanUsername);
+        setCheckedUsername(cleanUsername);
+        setIsUsernameAvailable(available);
+      } catch {
+        setCheckedUsername(cleanUsername);
+        setIsUsernameAvailable(null);
+      } finally {
+        setIsCheckingUsername(false);
+      }
+    }, 400);
+
+    return () => clearTimeout(timer);
+  }, [cleanUsername, isTooShort, isCurrentUser]);
 
   const colors = {
     bg: isDark ? '#0F172A' : '#F8FAFC',
@@ -50,6 +94,11 @@ export default function OnboardingScreen() {
     const cleanUsername = username.trim().toLowerCase().replace(/^@/, '');
     if (!cleanUsername || cleanUsername.length < 3) {
       Alert.alert('Invalid Username', 'Username must be at least 3 characters.');
+      return;
+    }
+
+    if (effectiveAvailable === false) {
+      Alert.alert('Username Taken', 'This username is already taken. Please choose another.');
       return;
     }
 
@@ -122,8 +171,39 @@ export default function OnboardingScreen() {
 
             {/* Username */}
             <View style={styles.inputGroup}>
-              <Text style={[styles.label, { color: colors.textPrimary }]}>Username *</Text>
-              <View style={[styles.inputWrapper, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+              <View style={styles.labelRow}>
+                <Text style={[styles.label, { color: colors.textPrimary }]}>Username *</Text>
+                {isCheckingUsername ? (
+                  <View style={styles.statusBadge}>
+                    <ActivityIndicator size="small" color={colors.primary} />
+                    <Text style={[styles.statusText, { color: colors.textSecondary }]}>Checking...</Text>
+                  </View>
+                ) : effectiveAvailable === true ? (
+                  <View style={styles.statusBadge}>
+                    <CheckCircle2 size={13} color="#16A34A" />
+                    <Text style={[styles.statusText, { color: '#16A34A' }]}>Available</Text>
+                  </View>
+                ) : effectiveAvailable === false ? (
+                  <View style={styles.statusBadge}>
+                    <XCircle size={13} color="#EF4444" />
+                    <Text style={[styles.statusText, { color: '#EF4444' }]}>Already taken</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View
+                style={[
+                  styles.inputWrapper,
+                  {
+                    backgroundColor: colors.inputBg,
+                    borderColor:
+                      effectiveAvailable === true
+                        ? '#16A34A'
+                        : effectiveAvailable === false
+                        ? '#EF4444'
+                        : colors.border,
+                  },
+                ]}>
                 <AtSign size={18} color={colors.textSecondary} />
                 <TextInput
                   style={[styles.input, { color: colors.textPrimary }]}
@@ -135,7 +215,7 @@ export default function OnboardingScreen() {
                 />
               </View>
               <Text style={[styles.helperText, { color: colors.textSecondary }]}>
-                Letters, numbers, and underscores only.
+                Letters, numbers, and underscores only (min 3 characters).
               </Text>
             </View>
 
@@ -228,8 +308,22 @@ const styles = StyleSheet.create({
   inputGroup: {
     gap: 6,
   },
+  labelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
   label: {
     fontSize: 13,
+    fontWeight: '600',
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  statusText: {
+    fontSize: 11,
     fontWeight: '600',
   },
   inputWrapper: {

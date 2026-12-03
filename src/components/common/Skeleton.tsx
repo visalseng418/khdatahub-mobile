@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, StyleSheet, ViewStyle, useColorScheme } from 'react-native';
+import { Animated, StyleSheet, ViewStyle } from 'react-native';
 
 interface SkeletonProps {
   width?: number | `${number}%`;
@@ -14,7 +14,7 @@ export function Skeleton({
   borderRadius = 8,
   style,
 }: SkeletonProps) {
-  const isDark = useColorScheme() === 'dark';
+  const isDark = false;
   const [opacityAnim] = useState(() => new Animated.Value(0.3));
 
   useEffect(() => {

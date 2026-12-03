@@ -4,15 +4,28 @@ import {
   Text,
   StyleSheet,
   TouchableOpacity,
-  useColorScheme,
   Image,
+  Share,
+  ActionSheetIOS,
+  Platform,
+  Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Download, ThumbsUp, Bookmark } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import {
+  Download,
+  ThumbsUp,
+  Paperclip,
+  MoreHorizontal,
+  Table,
+  FolderArchive,
+  FileText,
+  Code,
+  FileCode,
+} from 'lucide-react-native';
 import { Dataset } from '@/types';
 import { CATEGORY_MAP } from '@/constants/categories';
-import { FORMAT_MAP } from '@/constants/formats';
-import { formatFileSize, formatRelativeTime, formatNumber, stripHtml } from '@/utils/formatters';
+import { formatFileSize, formatNumber, stripHtml } from '@/utils/formatters';
 import { useUpvote } from '@/hooks/useUpvote';
 import { useBookmark } from '@/hooks/useBookmark';
 
@@ -22,22 +35,17 @@ interface DatasetCardProps {
 
 export function DatasetCard({ dataset }: DatasetCardProps) {
   const router = useRouter();
-  const isDark = useColorScheme() === 'dark';
+  const isDark = false;
 
   const categoryInfo = CATEGORY_MAP[dataset.category] || {
-    name: dataset.category,
-    color: '#6366F1',
-    bgColor: '#EEF2FF',
+    name: dataset.category ? dataset.category.charAt(0).toUpperCase() + dataset.category.slice(1) : 'General',
+    color: '#1D4ED8',
+    bgColor: '#DBEAFE',
   };
 
-  const formatKey = dataset.format?.toLowerCase() as keyof typeof FORMAT_MAP;
-  const formatInfo = FORMAT_MAP[formatKey] || {
-    label: (dataset.format || 'FILE').toUpperCase(),
-    badgeColor: '#6B7280',
-    badgeBg: '#F3F4F6',
-  };
+  const format = (dataset.format || 'csv').toLowerCase();
 
-  const { hasUpvoted, count: upvoteCount, toggleUpvote } = useUpvote(
+  const { count: upvoteCount } = useUpvote(
     dataset.id,
     dataset.hasUpvoted,
     dataset.upvotesCount
@@ -46,7 +54,8 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
   const { hasBookmarked, toggleBookmark } = useBookmark(
     dataset.id,
     dataset.hasBookmarked,
-    dataset.bookmarksCount
+    dataset.bookmarksCount,
+    dataset
   );
 
   const colors = {
@@ -54,15 +63,89 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
     border: isDark ? '#334155' : '#E2E8F0',
     textPrimary: isDark ? '#F8FAFC' : '#0F172A',
     textSecondary: isDark ? '#94A3B8' : '#64748B',
-    hoverBg: isDark ? '#2D3748' : '#F8FAFC',
-    badgeText: isDark ? '#F1F5F9' : '#1E293B',
+    formatBadgeBg: isDark ? '#0F172A' : '#FAFAFA',
+    formatBadgeBorder: isDark ? '#334155' : '#E2E8F0',
+    metaText: isDark ? '#94A3B8' : '#64748B',
   };
 
   const handleCardPress = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     router.push({
       pathname: '/dataset/[slug]' as any,
-      params: { slug: dataset.slug, id: dataset.id },
+      params: { slug: dataset.slug || dataset.id, id: dataset.id },
     });
+  };
+
+  const handleAuthorPress = (e: any) => {
+    e.stopPropagation();
+    const authorId = dataset.author?.id || dataset.authorId;
+    if (authorId) {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      router.push(`/user/${authorId}` as any);
+    }
+  };
+
+  const handleMorePress = (e: any) => {
+    e.stopPropagation();
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: ['Cancel', hasBookmarked ? 'Remove Bookmark' : 'Bookmark Dataset', 'Share Dataset'],
+          cancelButtonIndex: 0,
+        },
+        (buttonIndex) => {
+          if (buttonIndex === 1) {
+            toggleBookmark();
+          } else if (buttonIndex === 2) {
+            Share.share({
+              title: dataset.title,
+              message: `${dataset.title} — KH DataHub Open Data Catalog\nhttps://khdatahub.org/dataset/${dataset.slug}`,
+            });
+          }
+        }
+      );
+    } else {
+      Alert.alert(
+        dataset.title,
+        'Dataset Options',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: hasBookmarked ? 'Remove Bookmark' : 'Bookmark Dataset',
+            onPress: () => toggleBookmark(),
+          },
+          {
+            text: 'Share',
+            onPress: () => {
+              Share.share({
+                title: dataset.title,
+                message: `${dataset.title} — KH DataHub Open Data Catalog\nhttps://khdatahub.org/dataset/${dataset.slug}`,
+              });
+            },
+          },
+        ]
+      );
+    }
+  };
+
+  const renderFormatIcon = () => {
+    const iconColor = colors.textPrimary;
+    const iconSize = 13;
+    switch (format) {
+      case 'xlsx':
+        return <Table size={iconSize} color={iconColor} />;
+      case 'zip':
+        return <FolderArchive size={iconSize} color={iconColor} />;
+      case 'json':
+        return <Code size={iconSize} color={iconColor} />;
+      case 'parquet':
+        return <FileCode size={iconSize} color={iconColor} />;
+      case 'csv':
+      default:
+        return <FileText size={iconSize} color={iconColor} />;
+    }
   };
 
   const cleanDescription = stripHtml(dataset.description);
@@ -75,34 +158,24 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
       ]}
       onPress={handleCardPress}
       activeOpacity={0.88}>
-      {/* Top Badges Row */}
-      <View style={styles.badgeRow}>
-        <View style={styles.badgeGroup}>
-          <View
-            style={[
-              styles.categoryPill,
-              { backgroundColor: isDark ? '#1E293B' : categoryInfo.bgColor },
-            ]}>
-            <View style={[styles.colorDot, { backgroundColor: categoryInfo.color }]} />
-            <Text style={[styles.categoryText, { color: categoryInfo.color }]}>
-              {categoryInfo.name}
-            </Text>
-          </View>
-
-          <View
-            style={[
-              styles.formatPill,
-              { backgroundColor: isDark ? '#334155' : formatInfo.badgeBg },
-            ]}>
-            <Text style={[styles.formatText, { color: formatInfo.badgeColor }]}>
-              {formatInfo.label}
-            </Text>
-          </View>
+      {/* Top Row: Category Pill & More Button */}
+      <View style={styles.topRow}>
+        <View
+          style={[
+            styles.categoryPill,
+            { backgroundColor: isDark ? '#1E293B' : categoryInfo.bgColor },
+          ]}>
+          <Text style={[styles.categoryText, { color: categoryInfo.color }]}>
+            {categoryInfo.name}
+          </Text>
         </View>
 
-        <Text style={[styles.fileSizeText, { color: colors.textSecondary }]}>
-          {formatFileSize(dataset.fileSize)}
-        </Text>
+        <TouchableOpacity
+          onPress={handleMorePress}
+          style={styles.moreButton}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+          <MoreHorizontal size={18} color="#94A3B8" />
+        </TouchableOpacity>
       </View>
 
       {/* Title */}
@@ -113,19 +186,40 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
         {dataset.title}
       </Text>
 
-      {/* Description excerpt */}
+      {/* Description */}
       {cleanDescription ? (
         <Text
           style={[styles.description, { color: colors.textSecondary }]}
-          numberOfLines={2}
+          numberOfLines={3}
           ellipsizeMode="tail">
           {cleanDescription}
         </Text>
       ) : null}
 
-      {/* Author and Date Row */}
-      <View style={styles.authorRow}>
-        <View style={styles.authorInfo}>
+      {/* Format Badge & Author Row */}
+      <View style={styles.formatAndAuthorRow}>
+        <View
+          style={[
+            styles.formatBadge,
+            {
+              backgroundColor: colors.formatBadgeBg,
+              borderColor: colors.formatBadgeBorder,
+            },
+          ]}>
+          {renderFormatIcon()}
+          <Text style={[styles.formatText, { color: colors.textPrimary }]}>
+            {format.toUpperCase()}
+          </Text>
+        </View>
+
+        <TouchableOpacity
+          style={styles.authorGroup}
+          onPress={handleAuthorPress}
+          activeOpacity={0.7}>
+          <Text style={[styles.authorLabel, { color: colors.textSecondary }]}>By</Text>
+          <Text style={[styles.authorName, { color: colors.textPrimary }]} numberOfLines={1}>
+            {dataset.author?.name || 'Visal Seng'}
+          </Text>
           {dataset.author?.avatarUrl ? (
             <Image
               source={{ uri: dataset.author.avatarUrl }}
@@ -134,73 +228,34 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
           ) : (
             <View style={[styles.avatarFallback, { backgroundColor: categoryInfo.color }]}>
               <Text style={styles.avatarInitial}>
-                {(dataset.author?.name || 'K')[0].toUpperCase()}
+                {(dataset.author?.name || 'V')[0].toUpperCase()}
               </Text>
             </View>
           )}
-          <Text style={[styles.authorName, { color: colors.textPrimary }]}>
-            {dataset.author?.name || 'Cambodian Contributor'}
-          </Text>
-          <Text style={[styles.dotSeparator, { color: colors.textSecondary }]}>•</Text>
-          <Text style={[styles.timeText, { color: colors.textSecondary }]}>
-            {formatRelativeTime(dataset.createdAt)}
-          </Text>
-        </View>
+        </TouchableOpacity>
       </View>
 
-      {/* Bottom Action Footer */}
-      <View style={[styles.cardFooter, { borderTopColor: colors.border }]}>
-        {/* Downloads count */}
-        <View style={styles.statItem}>
-          <Download size={15} color={colors.textSecondary} />
-          <Text style={[styles.statValue, { color: colors.textSecondary }]}>
+      {/* Bottom Metrics Row */}
+      <View style={styles.metricsRow}>
+        <View style={styles.metricItem}>
+          <Paperclip size={13} color={colors.metaText} />
+          <Text style={[styles.metricText, { color: colors.metaText }]}>
+            {formatFileSize(dataset.fileSize)}
+          </Text>
+        </View>
+
+        <View style={styles.metricItem}>
+          <Download size={13} color={colors.metaText} />
+          <Text style={[styles.metricText, { color: colors.metaText }]}>
             {formatNumber(dataset.downloadsCount)}
           </Text>
         </View>
 
-        <View style={styles.interactiveActions}>
-          {/* Upvote Button */}
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              hasUpvoted && styles.upvotedActiveButton,
-            ]}
-            onPress={(e) => {
-              e.stopPropagation();
-              toggleUpvote();
-            }}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <ThumbsUp
-              size={15}
-              color={hasUpvoted ? '#2563EB' : colors.textSecondary}
-              fill={hasUpvoted ? '#2563EB' : 'transparent'}
-            />
-            <Text
-              style={[
-                styles.actionCount,
-                { color: hasUpvoted ? '#2563EB' : colors.textSecondary },
-              ]}>
-              {formatNumber(upvoteCount)}
-            </Text>
-          </TouchableOpacity>
-
-          {/* Bookmark Button */}
-          <TouchableOpacity
-            style={[
-              styles.actionButton,
-              hasBookmarked && styles.bookmarkedActiveButton,
-            ]}
-            onPress={(e) => {
-              e.stopPropagation();
-              toggleBookmark();
-            }}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-            <Bookmark
-              size={15}
-              color={hasBookmarked ? '#F59E0B' : colors.textSecondary}
-              fill={hasBookmarked ? '#F59E0B' : 'transparent'}
-            />
-          </TouchableOpacity>
+        <View style={styles.metricItem}>
+          <ThumbsUp size={13} color={colors.metaText} />
+          <Text style={[styles.metricText, { color: colors.metaText }]}>
+            {formatNumber(upvoteCount)}
+          </Text>
         </View>
       </View>
     </TouchableOpacity>
@@ -210,83 +265,82 @@ export function DatasetCard({ dataset }: DatasetCardProps) {
 const styles = StyleSheet.create({
   card: {
     borderRadius: 16,
-    padding: 16,
+    padding: 18,
     borderWidth: 1,
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  badgeRow: {
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginBottom: 8,
   },
-  badgeGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   categoryPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
     borderRadius: 8,
-    gap: 5,
-  },
-  colorDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
   },
   categoryText: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.2,
+    fontSize: 12,
+    fontWeight: '600',
   },
-  formatPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  formatText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-  fileSizeText: {
-    fontSize: 11,
-    fontWeight: '500',
+  moreButton: {
+    padding: 2,
   },
   title: {
-    fontSize: 15,
+    fontSize: 17.5,
     fontWeight: '700',
-    lineHeight: 21,
+    lineHeight: 23,
     marginBottom: 6,
   },
   description: {
     fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 10,
+    lineHeight: 19,
+    marginBottom: 16,
   },
-  authorRow: {
+  formatAndAuthorRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 14,
   },
-  authorInfo: {
+  formatBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+    borderWidth: 1,
+  },
+  formatText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  authorGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  authorLabel: {
+    fontSize: 12,
+    fontWeight: '400',
+  },
+  authorName: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    maxWidth: 120,
   },
   authorAvatar: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
   },
   avatarFallback: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -295,53 +349,18 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
   },
-  authorName: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  dotSeparator: {
-    fontSize: 11,
-  },
-  timeText: {
-    fontSize: 11,
-  },
-  cardFooter: {
+  metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 16,
   },
-  statItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  statValue: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  interactiveActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  actionButton: {
+  metricItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
   },
-  upvotedActiveButton: {
-    backgroundColor: '#EFF6FF',
-  },
-  bookmarkedActiveButton: {
-    backgroundColor: '#FFFBEB',
-  },
-  actionCount: {
+  metricText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '400',
   },
 });

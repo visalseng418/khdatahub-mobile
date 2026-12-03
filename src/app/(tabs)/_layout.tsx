@@ -1,15 +1,15 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { useColorScheme, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { Compass, Search, PlusCircle, Bookmark, User } from 'lucide-react-native';
 
 export default function TabLayout() {
-  const isDark = useColorScheme() === 'dark';
+  const isDark = false;
 
   const colors = {
     bg: isDark ? '#0F172A' : '#FFFFFF',
     border: isDark ? '#1E293B' : '#E2E8F0',
-    active: '#2563EB',
+    active: isDark ? '#F8FAFC' : '#0F172A',
     inactive: isDark ? '#64748B' : '#94A3B8',
   };
 

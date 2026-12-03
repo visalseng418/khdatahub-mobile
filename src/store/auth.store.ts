@@ -1,7 +1,10 @@
 import { create } from 'zustand';
+import axios from 'axios';
+import { Platform } from 'react-native';
 import { User, AuthResponse } from '@/types';
 import { secureStorage } from '@/utils/secure-storage';
 import { authApi } from '@/api/auth.api';
+import { API_BASE_URL } from '@/api/client';
 
 interface AuthState {
   user: User | null;
@@ -55,6 +58,32 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         } catch (err) {
           console.warn('[authStore] Background user profile fetch failed:', err);
         }
+      } else if (Platform.OS === 'web') {
+        // On web, Google OAuth callback sets an HttpOnly refresh_token cookie and redirects back.
+        // Exchange that cookie for an accessToken + user on load.
+        try {
+          const res = await axios.post<{ accessToken: string; refreshToken?: string; user: User }>(
+            `${API_BASE_URL}/auth/refresh`,
+            {},
+            { withCredentials: true }
+          );
+          if (res.data?.accessToken && res.data?.user) {
+            await get().login({
+              user: res.data.user,
+              accessToken: res.data.accessToken,
+              refreshToken: res.data.refreshToken,
+            });
+            return;
+          }
+        } catch {
+          // Not logged in via cookie yet
+        }
+        set({
+          user: null,
+          accessToken: null,
+          refreshToken: null,
+          isAuthenticated: false,
+        });
       } else {
         set({
           user: null,

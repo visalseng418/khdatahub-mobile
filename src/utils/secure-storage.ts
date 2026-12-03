@@ -4,6 +4,7 @@ import { Platform } from 'react-native';
 const ACCESS_TOKEN_KEY = 'kh_datahub_access_token';
 const REFRESH_TOKEN_KEY = 'kh_datahub_refresh_token';
 const USER_KEY = 'kh_datahub_user_data';
+const BOOKMARKS_KEY = 'kh_datahub_local_bookmarks';
 
 async function isSecureStoreAvailable(): Promise<boolean> {
   if (Platform.OS === 'web') return false;
@@ -98,5 +99,32 @@ export const secureStorage = {
   async clearAll(): Promise<void> {
     await this.clearTokens();
     await this.removeItem(USER_KEY);
+  },
+
+  // Offline / Local Bookmarks Helpers
+  async getLocalBookmarks<T>(): Promise<T[]> {
+    const raw = await this.getItem(BOOKMARKS_KEY);
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async saveLocalBookmark<T extends { id: string }>(dataset: T): Promise<void> {
+    const current = await this.getLocalBookmarks<T>();
+    const exists = current.some((d) => d.id === dataset.id);
+    if (!exists) {
+      const updated = [dataset, ...current];
+      await this.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
+    }
+  },
+
+  async removeLocalBookmark(datasetId: string): Promise<void> {
+    const current = await this.getLocalBookmarks<{ id: string }>();
+    const updated = current.filter((d) => d.id !== datasetId);
+    await this.setItem(BOOKMARKS_KEY, JSON.stringify(updated));
   },
 };

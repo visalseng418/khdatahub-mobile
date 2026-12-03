@@ -7,25 +7,29 @@ import {
   ActivityIndicator,
   Alert,
   SafeAreaView,
-  useColorScheme,
   ScrollView,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, Redirect } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import * as Haptics from 'expo-haptics';
 import { LogIn, Sparkles, Database, ShieldCheck, ArrowRight } from 'lucide-react-native';
 import { useAuthStore } from '@/store/auth.store';
 import { authApi } from '@/api/auth.api';
+import { API_BASE_URL } from '@/api/client';
 
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
   const router = useRouter();
-  const colorScheme = useColorScheme();
-  const isDark = colorScheme === 'dark';
-  const { login, loginDemo, isLoading: isAuthLoading } = useAuthStore();
+  const isDark = false;
+  const { login, loginDemo, isAuthenticated, isInitialized, isLoading: isAuthLoading } = useAuthStore();
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  if (isInitialized && isAuthenticated) {
+    return <Redirect href="/(tabs)" />;
+  }
 
   const redirectUri = AuthSession.makeRedirectUri({
     scheme: 'khdatahub',
@@ -37,8 +41,15 @@ export default function LoginScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       setIsSubmitting(true);
 
-      // In production, initiate Google OAuth redirect
-      const authUrl = `${process.env.EXPO_PUBLIC_API_URL || 'https://kh-datahub.duckdns.org/api'}/auth/google?redirect_uri=${encodeURIComponent(
+      // On web (localhost:8081), redirect directly so backend sets the HttpOnly refresh_token cookie
+      // and redirects back to CLIENT_URL (http://localhost:8081).
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.location.assign(`${API_BASE_URL}/auth/google`);
+        return;
+      }
+
+      // Initiate Google OAuth redirect for native mobile
+      const authUrl = `${API_BASE_URL}/auth/google?redirect_uri=${encodeURIComponent(
         redirectUri
       )}`;
 
@@ -56,10 +67,11 @@ export default function LoginScreen() {
           await login({ user, accessToken, refreshToken });
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-          if (!user.termsAccepted || !user.username) {
+          const hasAgreed = user.termsAccepted ?? (user as any).hasAgreedToTerms;
+          if (!hasAgreed || !user.username) {
             router.replace('/(auth)/onboarding' as any);
           } else {
-            router.replace('/' as any);
+            router.replace('/(tabs)' as any);
           }
           return;
         }

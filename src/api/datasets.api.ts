@@ -1,3 +1,5 @@
+import axios from 'axios';
+import { Platform } from 'react-native';
 import { api } from './client';
 import {
   Dataset,
@@ -11,8 +13,9 @@ export interface DatasetQueryParams {
   limit?: number;
   search?: string;
   category?: string;
-  sort?: 'recent' | 'downloads' | 'upvotes';
+  sort?: 'recent' | 'popular' | 'relevance' | 'downloads' | 'upvotes';
   tags?: string;
+  format?: string;
 }
 
 export interface PopularCategoryItem {
@@ -164,17 +167,98 @@ export const MOCK_CAMBODIAN_DATASETS: Dataset[] = [
   },
 ];
 
+/**
+ * Normalizes dataset object from backend API to client Dataset model
+ */
+export function normalizeDataset(raw: any): Dataset {
+  return {
+    id: raw.id,
+    slug: raw.slug || raw.id,
+    title: raw.title || 'Untitled Dataset',
+    description: raw.description || '',
+    category: raw.category || 'economics',
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    format: raw.format || raw.fileFormat || 'csv',
+    fileSize: raw.fileSize || 0,
+    fileName: raw.fileName,
+    fileUrl: raw.fileUrl,
+    visibility: raw.visibility || (raw.isPublic ? 'public' : 'private'),
+    version: raw.version || raw.currentVersion || 1,
+    upvotesCount: raw.upvotesCount ?? raw.upvoteCount ?? 0,
+    downloadsCount: raw.downloadsCount ?? raw.downloadCount ?? 0,
+    bookmarksCount: raw.bookmarksCount ?? 0,
+    hasUpvoted: Boolean(raw.hasUpvoted),
+    hasBookmarked: Boolean(raw.hasBookmarked),
+    authorId: raw.authorId || raw.userId || raw.author?.id || '',
+    author: raw.author
+      ? {
+          id: raw.author.id,
+          name: raw.author.name || 'Anonymous',
+          username: raw.author.username || '',
+          avatarUrl: raw.author.avatarUrl || null,
+        }
+      : undefined,
+    preview: raw.preview,
+    versions: raw.versions,
+    createdAt: raw.createdAt || new Date().toISOString(),
+    updatedAt: raw.updatedAt || raw.createdAt || new Date().toISOString(),
+  };
+}
+
 export const datasetsApi = {
   /**
    * Fetch paginated datasets with filters
    */
   async getDatasets(params: DatasetQueryParams = {}): Promise<PaginatedResponse<Dataset>> {
     try {
-      const response = await api.get<PaginatedResponse<Dataset>>('/datasets', {
-        params,
+      // Map sort options to backend supported values ('recent' | 'popular' | 'relevance')
+      let backendSort: 'recent' | 'popular' | 'relevance' | undefined = undefined;
+      if (params.sort === 'recent') backendSort = 'recent';
+      else if (params.sort === 'popular' || params.sort === 'downloads' || params.sort === 'upvotes') backendSort = 'popular';
+      else if (params.sort === 'relevance') backendSort = 'relevance';
+
+      const apiParams: Record<string, any> = { ...params };
+      if (backendSort) {
+        apiParams.sort = backendSort;
+      } else {
+        delete apiParams.sort;
+      }
+      if (!apiParams.search) delete apiParams.search;
+      if (!apiParams.category) delete apiParams.category;
+      if (!apiParams.tags) delete apiParams.tags;
+      if (!apiParams.format) delete apiParams.format;
+
+      const response = await api.get<any>('/datasets', {
+        params: apiParams,
       });
-      if (response.data && Array.isArray(response.data.data) && response.data.data.length > 0) {
-        return response.data;
+
+      const rawData = response.data;
+      const rawList = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.data)
+        ? rawData.data
+        : [];
+
+      if (rawList.length > 0 || (rawData && typeof rawData.total === 'number')) {
+        const datasets = rawList.map(normalizeDataset);
+        const page = rawData?.page ?? (params.page || 1);
+        const limit = rawData?.limit ?? (params.limit || 10);
+        const total = rawData?.total ?? (rawData?.pagination?.total ?? datasets.length);
+        const totalPages =
+          rawData?.totalPages ?? rawData?.pagination?.totalPages ?? (Math.ceil(total / limit) || 1);
+        const hasNextPage =
+          rawData?.pagination?.hasNextPage ?? (page < totalPages);
+
+        return {
+          data: datasets,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages,
+            hasNextPage,
+          },
+        };
       }
       return this.filterMockDatasets(params);
     } catch {
@@ -183,13 +267,52 @@ export const datasetsApi = {
   },
 
   /**
+   * Fetch Trie autocomplete suggestions from backend
+   */
+  async getSuggestions(query: string): Promise<string[]> {
+    const q = query.trim();
+    if (!q) return [];
+    try {
+      const response = await api.get<{ suggestions: string[] }>('/datasets/suggest', {
+        params: { q },
+      });
+      if (response.data && Array.isArray(response.data.suggestions)) {
+        return response.data.suggestions;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Health check
+   */
+  async checkHealth(): Promise<{ status: string; timestamp: string }> {
+    try {
+      const rootUrl = api.defaults.baseURL?.replace(/\/api\/?$/, '') || 'http://localhost:5000';
+      const response = await axios.get<{ status: string; timestamp: string }>(`${rootUrl}/health`, {
+        timeout: 3000,
+      });
+      return response.data;
+    } catch {
+      return { status: 'offline', timestamp: new Date().toISOString() };
+    }
+  },
+
+  /**
    * Fetch platform statistics
    */
   async getPlatformStats(): Promise<PlatformStats> {
     try {
-      const response = await api.get<PlatformStats>('/datasets/stats');
-      if (response.data && response.data.totalDatasets > 0) {
-        return response.data;
+      const response = await api.get<any>('/datasets/stats');
+      if (response.data) {
+        return {
+          totalDatasets: response.data.totalDatasets ?? response.data.total ?? 12,
+          totalDownloads: response.data.totalDownloads ?? 0,
+          totalCategories: response.data.totalCategories ?? response.data.categoryCount ?? 13,
+          totalContributors: response.data.totalContributors ?? response.data.contributorCount ?? 2,
+        };
       }
       return {
         totalDatasets: 184,
@@ -212,9 +335,19 @@ export const datasetsApi = {
    */
   async getPopularCategories(): Promise<PopularCategoryItem[]> {
     try {
-      const response = await api.get<PopularCategoryItem[]>('/datasets/categories/popular');
-      if (response.data && response.data.length > 0) {
-        return response.data;
+      const response = await api.get<any>('/datasets/categories/popular');
+      if (response.data) {
+        const rawCats = Array.isArray(response.data)
+          ? response.data
+          : Array.isArray(response.data.categories)
+          ? response.data.categories
+          : [];
+        if (rawCats.length > 0) {
+          return rawCats.map((c: any) => ({
+            category: c.category || c.name || 'economics',
+            count: c.count || 0,
+          }));
+        }
       }
       return [
         { category: 'agriculture', count: 34 },
@@ -241,9 +374,16 @@ export const datasetsApi = {
    */
   async getPopularTags(): Promise<string[]> {
     try {
-      const response = await api.get<string[]>('/datasets/tags/popular');
-      if (response.data && response.data.length > 0) {
-        return response.data;
+      const response = await api.get<any>('/datasets/tags/popular');
+      if (response.data) {
+        const rawTags = Array.isArray(response.data)
+          ? response.data
+          : Array.isArray(response.data.tags)
+          ? response.data.tags
+          : [];
+        if (rawTags.length > 0) {
+          return rawTags.map((t: any) => (typeof t === 'string' ? t : t.tag || String(t)));
+        }
       }
       return [
         'phnom-penh',
@@ -266,6 +406,179 @@ export const datasetsApi = {
         'tonle-sap',
         'battambang',
       ];
+    }
+  },
+
+  /**
+   * Fetch single dataset by slug or ID with schema & preview rows
+   */
+  async getDatasetBySlug(slug: string): Promise<Dataset> {
+    try {
+      const response = await api.get<any>(`/datasets/${slug}`);
+      if (response.data) {
+        return normalizeDataset(response.data);
+      }
+      throw new Error('Dataset not found');
+    } catch (error) {
+      // Offline fallback: find in mock datasets
+      const mock = MOCK_CAMBODIAN_DATASETS.find(
+        (d) => d.slug === slug || d.id === slug
+      );
+      if (mock) return mock;
+      throw error;
+    }
+  },
+
+  /**
+   * Fetch Cloudflare R2 presigned download URL
+   */
+  async getDatasetDownloadUrl(id: string): Promise<{ url: string; fileName: string }> {
+    const response = await api.get<{ url: string; fileName: string }>(`/datasets/${id}/download`);
+    return response.data;
+  },
+
+  /**
+   * Fetch top platform contributors
+   */
+  async getTopContributors(): Promise<{
+    id: string;
+    name: string;
+    avatarUrl: string | null;
+    bio: string | null;
+    username: string;
+    datasetCount: number;
+  }[]> {
+    try {
+      const response = await api.get<any[]>('/datasets/contributors/top');
+      if (Array.isArray(response.data)) {
+        return response.data;
+      }
+      return [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Fetch file entries inside a ZIP dataset archive
+   */
+  async getZipEntries(id: string): Promise<{ name: string; size: number; previewable: boolean }[]> {
+    try {
+      const response = await api.get<{ entries: { name: string; size: number; previewable: boolean }[] }>(
+        `/datasets/${id}/zip-entries`
+      );
+      return response.data?.entries || [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Fetch tabular preview for a file entry inside a ZIP archive
+   */
+  async getZipEntryPreview(id: string, entry: string): Promise<any> {
+    const response = await api.get<any>(`/datasets/${id}/zip-preview`, {
+      params: { entry },
+    });
+    return response.data;
+  },
+
+  /**
+   * Fetch version history of a dataset
+   */
+  async getDatasetVersions(id: string): Promise<any[]> {
+    try {
+      const response = await api.get<any[]>(`/datasets/${id}/versions`);
+      return Array.isArray(response.data) ? response.data : [];
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Upload and publish a new dataset
+   */
+  async uploadDataset(formData: FormData): Promise<Dataset> {
+    const response = await api.post<any>('/datasets', formData, {
+      headers: {
+        // On web, let the browser set Content-Type with the multipart boundary automatically
+        'Content-Type': Platform.OS === 'web' ? undefined : 'multipart/form-data',
+      },
+    });
+    return normalizeDataset(response.data);
+  },
+
+  /**
+   * Update dataset metadata (Title, description, category, tags, visibility)
+   */
+  async updateDataset(id: string, payload: Partial<Dataset>): Promise<Dataset> {
+    const response = await api.put<any>(`/datasets/${id}`, payload);
+    return normalizeDataset(response.data);
+  },
+
+  /**
+   * Archive (soft-delete) dataset
+   */
+  async archiveDataset(id: string): Promise<void> {
+    await api.post(`/datasets/${id}/archive`);
+  },
+
+  /**
+   * Restore archived dataset
+   */
+  async unarchiveDataset(id: string): Promise<void> {
+    await api.post(`/datasets/${id}/unarchive`);
+  },
+
+  /**
+   * Permanently delete dataset and R2 storage objects
+   */
+  async deleteDataset(id: string): Promise<void> {
+    await api.delete(`/datasets/${id}`);
+  },
+
+  /**
+   * Fetch current user's bookmarked datasets
+   */
+  async getMyBookmarks(params: { page?: number; limit?: number } = {}): Promise<PaginatedResponse<Dataset>> {
+    try {
+      const response = await api.get<any>('/users/me/bookmarks', { params });
+      const rawData = response.data;
+      const rawList = Array.isArray(rawData)
+        ? rawData
+        : Array.isArray(rawData?.data)
+        ? rawData.data
+        : [];
+
+      if (rawList.length > 0 || (rawData && typeof rawData.total === 'number')) {
+        const datasets = rawList.map(normalizeDataset);
+        const page = rawData?.page ?? (params.page || 1);
+        const limit = rawData?.limit ?? (params.limit || 10);
+        const total = rawData?.total ?? datasets.length;
+        const totalPages =
+          rawData?.totalPages ?? (Math.ceil(total / limit) || 1);
+        const hasNextPage = page < totalPages;
+
+        return {
+          data: datasets,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages,
+            hasNextPage,
+          },
+        };
+      }
+      return {
+        data: [],
+        pagination: { total: 0, page: 1, limit: 10, totalPages: 1, hasNextPage: false },
+      };
+    } catch {
+      return {
+        data: [],
+        pagination: { total: 0, page: 1, limit: 10, totalPages: 1, hasNextPage: false },
+      };
     }
   },
 
@@ -324,6 +637,12 @@ export const datasetsApi = {
 
     if (params.category) {
       result = result.filter((d) => d.category.toLowerCase() === params.category?.toLowerCase());
+    }
+
+    if (params.format) {
+      result = result.filter(
+        (d) => d.format?.toLowerCase() === params.format?.toLowerCase()
+      );
     }
 
     if (params.tags) {
