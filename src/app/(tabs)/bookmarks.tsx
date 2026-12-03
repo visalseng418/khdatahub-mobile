@@ -60,10 +60,10 @@ export default function BookmarksScreen() {
 
           // Merge server items and local offline items, deduplicating by ID
           const map = new Map<string, Dataset>();
-          serverItems.forEach((item) => map.set(item.id, item));
+          serverItems.forEach((item) => map.set(item.id, { ...item, hasBookmarked: true }));
           localItems.forEach((item) => {
             if (!map.has(item.id)) {
-              map.set(item.id, item);
+              map.set(item.id, { ...item, hasBookmarked: true });
             }
           });
           return Array.from(map.values());

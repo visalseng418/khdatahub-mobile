@@ -67,12 +67,15 @@ const processQueue = (error: Error | null, token: string | null = null) => {
   failedQueue = [];
 };
 
-// Request Interceptor: Attach Bearer Token
+// Request Interceptor: Attach Bearer Token & bypass browser HTTP cache on Web GET requests
 api.interceptors.request.use(
   async (config: InternalAxiosRequestConfig) => {
     const token = await secureStorage.getAccessToken();
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    if (Platform.OS === 'web' && config.method?.toLowerCase() === 'get') {
+      config.params = { ...(config.params || {}), _t: Date.now() };
     }
     return config;
   },

@@ -587,8 +587,13 @@ export const datasetsApi = {
    */
   async toggleUpvote(id: string): Promise<{ upvoted: boolean; count: number }> {
     try {
-      const response = await api.post<{ upvoted: boolean; count: number }>(`/datasets/${id}/upvote`);
-      return response.data;
+      const response = await api.post<{ upvoted: boolean; count?: number; upvoteCount?: number }>(
+        `/datasets/${id}/upvote`
+      );
+      return {
+        upvoted: Boolean(response.data?.upvoted),
+        count: response.data?.count ?? response.data?.upvoteCount ?? 0,
+      };
     } catch {
       // Offline fallback toggle
       const ds = MOCK_CAMBODIAN_DATASETS.find((d) => d.id === id);
